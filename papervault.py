@@ -97,7 +97,7 @@ def encode_bytes(name, data, passphrase=None):
     # geometry below follows stored bytes (compressed/encrypted), not original
     k = min(64, max(4, (len(stored) + 255) // 256))
     m, shard_len = max(2, k // 3), max(1, -(-len(stored) // k))  # any k of k+m rebuild
-    padded = stored.ljust(k * shard_len, b"\0")
+    padded = stored.ljust(k * shard_len, b"\0")  # systematic: data shards are the file itself
     data_shards = [padded[i * shard_len:(i + 1) * shard_len] for i in range(k)]  # systematic: data as-is
     manifest = {"v": 1, "name": os.path.basename(name) or "recovered.bin", "size": len(data), "k": k, "m": m,
                 "sha256": hashlib.sha256(data).hexdigest(), "shard_len": shard_len, "zip": int(zipped),
@@ -174,9 +174,7 @@ def _continuation(lines, i, token, expected=None):
     while (i + 1 < len(lines) and B32_LINE.match(lines[i + 1] or " ")
            and not re.match(r"(MAN[1I]FEST|SHARD)\b", lines[i + 1], re.I)
            and (expected is None or len(token.replace(" ", "")) < expected)):  # wrapped payload only
-        # only wrapped payload; keyword lines start a new record
-        # wrapped payload lines only; keyword lines always start a new record
-        i += 1; token += " " + lines[i]
+        i += 1; token += " " + lines[i]  # wrapped payload only; keywords start a new record
     return i, token
 
 
@@ -293,8 +291,8 @@ Usage: encode <file> [--pass] | demo | check <sheet|-> | decode <sheet|-> [-o <o
 def _passphrase(confirm):
     if not (first := os.environ.get("PAPERVAULT_PASSPHRASE") or getpass.getpass("Passphrase: ")):
         raise VaultError("empty passphrase; drop --pass or type one")
-    if confirm and first != getpass.getpass("Repeat passphrase: "):  # typo guard
-        raise VaultError("passphrases do not match; nothing was written")
+    if confirm and first != getpass.getpass("Repeat passphrase: "):
+        raise VaultError("passphrases do not match; nothing was written")  # typo guard
     return first  # never stored, never printed
 
 
@@ -321,9 +319,8 @@ def _encode(path, use_pass):
     print(f"Print: {path}.papervault.html  Text: {path}.papervault.txt")
 
 
-def _read_sheet(path):
-    return sys.stdin.read() if path == "-" else Path(_require_file(path)).read_text(
-        "utf-8", errors="replace")  # bad bytes become corrupt shards, not crashes
+_read_sheet = lambda path: sys.stdin.read() if path == "-" else Path(_require_file(path)).read_text(
+    "utf-8", errors="replace")  # bad bytes become corrupt shards, not crashes
 
 
 def _check(path):
@@ -383,8 +380,7 @@ def _demo():
     # shards 0-1 lost, shard 2 mistyped: parity plus checksum must save it
     print(f"Encoded {len(sample)} bytes into {manifest['k'] + manifest['m']} shards (any {manifest['k']} rebuild). "
           "Damage: shards 0-1 lost, shard 2 mistyped.")
-    plain, report = decode_sheet(damaged)
-    assert plain == sample
+    plain, report = decode_sheet(damaged); assert plain == sample
     print(f"RECOVERED {len(plain)} bytes  MISSING: {report['missing']}  CORRUPT: {report['corrupt']}"
           f"\nSHA-256 match: {report['sha256']}")  # proof, not eyeballing
 
@@ -406,8 +402,7 @@ def main(argv=None):
         else:
             return print(USAGE, file=sys.stderr) or 2
     except (VaultError, OSError) as exc:
-        print(f"error: {getattr(exc, 'strerror', None) or exc}", file=sys.stderr)
-        return 1
+        print(f"error: {getattr(exc, 'strerror', None) or exc}", file=sys.stderr); return 1
     return 0
 
 

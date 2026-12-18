@@ -8,7 +8,7 @@ still rebuild the original file exactly. Recovery is proven by SHA-256, not
 by eyeballing the output.
 
 **Discipline: Sprint** (Code Olympics Winter Championship 2026). One Python
-file, standard library only, 298 counted lines by the official
+file, standard library only, 295 counted lines by the official
 `sprint_count.py` in this repo (limit 300). Tests and this README are free
 under the Sprint rules and are not counted.
 
