@@ -8,7 +8,7 @@ still rebuild the original file exactly. Recovery is proven by SHA-256, not
 by eyeballing the output.
 
 **Discipline: Sprint** (Code Olympics Winter Championship 2026). One Python
-file, standard library only, 295 counted lines by the official
+file, standard library only, 298 counted lines by the official
 `sprint_count.py` in this repo (limit 300). Tests and this README are free
 under the Sprint rules and are not counted.
 
@@ -55,9 +55,9 @@ python3 papervault.py check rescued-lines.txt
 ```
 
 ```text
-will.txt (2400 bytes) - 13 shards
-Shards readable: 10  MISSING: [0, 1, 2]  CORRUPT: [2]  DUPLICATES ignored: []
-RECOVERABLE: any 10 shards rebuild it; run decode when ready.
+will.txt (960 bytes) - 6 shards
+Shards readable: 4  MISSING: [4, 5]  CORRUPT: []  REPAIRED: [0]  DUPLICATES: []
+RECOVERABLE: any 4 shards rebuild it; run decode when ready.
 ```
 
 The exit code is 0 when the sheet can recover and 1 when it cannot, so a
@@ -65,8 +65,13 @@ script can gate on it. When it cannot, check says how many more readable
 shards to find, and whether retyping the corrupt ones could close the gap.
 
 Retyping is a supported path, not a hope. The parser accepts lowercase,
-extra spacing, wrapped lines, and the classic handwriting confusions
-0/O, 1/I, and 8/B, in the payload and in the MANIFEST and PARITY keywords.
+extra spacing, wrapped lines, tabs and non-breaking spaces from a PDF
+paste, a stray byte order mark, and the classic handwriting confusions
+0/O, 1/I, and 8/B. When a scanner or a tired human swaps one character
+for a lookalike, 5 for S, 2 for Z, 6 or 9 for G, Q for O, U for V, the
+shard is not thrown away: PaperVault tries the lookalike repairs and
+accepts one only when the shard CRC32 proves it, then names the shard
+under REPAIRED in the report. Damage it cannot prove stays CORRUPT.
 That tolerance is safe because every shard still has to pass its CRC32
 before it is trusted, and the rebuilt file still has to match its SHA-256.
 
@@ -121,7 +126,9 @@ missing data shards, so the matrix being inverted is at most m by m.
   mean an unreasonable stack of pages. The cap is enforced with a clear
   error, never a silent truncation.
 - There is no OCR. Decode input is text: the saved sheet, a scan converted to
-  text, or shard lines typed by hand.
+  text, or shard lines typed by hand. One lookalike character per shard can
+  be repaired and proven by CRC; two in the same shard cannot, and that
+  shard is reported corrupt so parity has to cover it.
 - The passphrase layer is PBKDF2 plus a SHAKE-256 keystream with an HMAC tag,
   so a wrong passphrase fails cleanly instead of producing garbage. It is
   reasonable protection for a printed sheet in a drawer. It is not audited
@@ -136,14 +143,16 @@ python3 -m unittest -v
 python3 sprint_count.py
 ```
 
-24 tests cover the parts that must not break: every k-subset of shards
+27 tests cover the parts that must not break: every k-subset of shards
 recovering the file, corrupt, duplicate, and foreign shard handling, HTML
 sheets decoding, empty and 256 KiB files, the size cap, passphrase round
 trips and wrong passphrases, CLI bad input never producing a traceback, a
 killed manifest copy, a fully retyped lowercase sheet with 0/O and 1/I
 confusions, fuzzed manifests, the check command writing nothing, and
-compression shrinking a large text file, and guided recovery walking
-shard by shard.
+compression shrinking a large text file, guided recovery walking
+shard by shard, CRC-proven repair of OCR lookalike damage with no spares
+left, unrepairable damage staying corrupt, and copy-paste damage from a
+PDF or browser paste.
 
 ## Decisions worth naming
 

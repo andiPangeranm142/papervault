@@ -10,9 +10,9 @@ import base64, functools, getpass, hashlib, hmac, html, json, os, re, secrets, s
 from pathlib import Path
 
 MAX_SIZE = 256 * 1024          # paper is the medium; huge files stay digital
-SHARD_RE = re.compile(r"^SHARD\s+(\d+)/(\d+)\s+(DATA|PAR[1I]TY)\s+([0-9a-fA-FoO]{8})\s+([A-Za-z2-7=018 ]+)$", re.I)
-MANIFEST_RE = re.compile(r"^MAN[1I]FEST[\s:]+([A-Za-z2-7=018 ]+)$", re.IGNORECASE)
-B32_LINE = re.compile(r"^[A-Za-z2-7=018][A-Za-z2-7=018 ]*$")
+SHARD_RE = re.compile(r"^SHARD\s+(\d+)/(\d+)\s+(DATA|PAR[1I]TY)\s+([0-9a-fA-FoO]{8})\s+([A-Za-z2-7=0189 ]+)$", re.I)
+MANIFEST_RE = re.compile(r"^MAN[1I]FEST[\s:]+([A-Za-z2-7=0189 ]+)$", re.IGNORECASE)
+B32_LINE = re.compile(r"^[A-Za-z2-7=0189][A-Za-z2-7=0189 ]*$")
 
 
 class VaultError(Exception):
@@ -22,8 +22,7 @@ class VaultError(Exception):
 # --- GF(256) arithmetic, primitive polynomial x^8+x^4+x^3+x^2+1 (0x11d) ---
 EXP, LOG, _x = [0] * 512, [0] * 256, 1
 for _i in range(255):
-    EXP[_i], LOG[_x] = _x, _i
-    _x = (_x << 1) ^ (0x11D if _x & 0x80 else 0)  # next power of the generator
+    EXP[_i], LOG[_x], _x = _x, _i, (_x << 1) ^ (0x11D if _x & 0x80 else 0)  # next generator power
 EXP[255:] = EXP[:257]
 
 
@@ -56,10 +55,9 @@ def invert(matrix):
     n, aug = len(matrix), [row[:] + [1 if i == j else 0 for j in range(len(matrix))] for i, row in enumerate(matrix)]
     for col in range(n):
         pivot = next((r for r in range(col, n) if aug[r][col]), None)
-        if pivot is None:  # Cauchy geometry should prevent this; fail clean anyway
-            raise VaultError("shard set cannot rebuild the file; add different shards")
+        if pivot is None: raise VaultError("shard set cannot rebuild the file; add different shards")
         aug[col], aug[pivot] = aug[pivot], aug[col]
-        inv = gf_inv(aug[col][col]); aug[col] = [gf_mul(v, inv) for v in aug[col]]
+        aug[col] = [gf_mul(v, gf_inv(aug[col][col])) for v in aug[col]]
         aug = [row if r == col or not row[col] else
                [v ^ gf_mul(row[col], q) for v, q in zip(row, aug[col])] for r, row in enumerate(aug)]
     return [row[n:] for row in aug]
@@ -68,12 +66,11 @@ def invert(matrix):
 def recover_data(shards, k, m, shard_len):
     """Rebuild missing data shards from whichever parity shards survived."""
     missing = [i for i in range(k) if i not in shards]
-    if not missing:
-        return [shards[i] for i in range(k)]
+    if not missing: return [shards[i] for i in range(k)]
     rows = [j for j in range(m) if k + j in shards][:len(missing)]
     # Move known data shards to the right-hand side of each parity equation.
-    rhs = [xor(shards[k + j], combine([(coeff(j, i, k), shards[i]) for i in range(k) if i in shards],
-                                       shard_len)) for j in rows]
+    rhs = [xor(shards[k + j], combine([(coeff(j, i, k), shards[i]) for i in range(k) if i in shards], shard_len))
+           for j in rows]
     inverse = invert([[coeff(j, i, k) for i in missing] for j in rows])
     rebuilt = {**shards, **{idx: combine(list(zip(inverse[r], rhs)), shard_len)
                             for r, idx in enumerate(missing)}}
@@ -83,18 +80,16 @@ def recover_data(shards, k, m, shard_len):
 # --- optional passphrase layer (its limits are stated honestly in the README) ---
 def keystream_crypt(data, passphrase, salt):
     key = hashlib.pbkdf2_hmac("sha256", passphrase.encode(), salt, 200_000)
-    return xor(data, hashlib.shake_256(key + salt).digest(len(data))) if data else data, key
+    return (xor(data, hashlib.shake_256(key + salt).digest(len(data))) if data else data), key
 
 
 
 def encode_bytes(name, data, passphrase=None):
     if len(data) > MAX_SIZE:
         raise VaultError(f"file is {len(data)} bytes; PaperVault limit is {MAX_SIZE} bytes")
-    # Paper is expensive: larger files are compressed first when that
-    # actually shrinks the sheet. Small files print as they are.
-    packed = zlib.compress(data, 9) if len(data) > 8192 else data
+    packed = zlib.compress(data, 9) if len(data) > 8192 else data  # paper is expensive; compress when it shrinks
     zipped, salt, tag = len(packed) < len(data) * 9 // 10, b"", ""
-    stored = packed if zipped else data
+    stored = packed if zipped else data  # geometry follows stored bytes, not original
     if passphrase:
         salt = secrets.token_bytes(16)
         stored, key = keystream_crypt(stored, passphrase, salt)
@@ -104,10 +99,9 @@ def encode_bytes(name, data, passphrase=None):
     m, shard_len = max(2, k // 3), max(1, -(-len(stored) // k))  # any k of k+m rebuild
     padded = stored.ljust(k * shard_len, b"\0")
     data_shards = [padded[i * shard_len:(i + 1) * shard_len] for i in range(k)]  # systematic: data as-is
-    manifest = {"v": 1, "name": os.path.basename(name) or "recovered.bin", "size": len(data),
-                "sha256": hashlib.sha256(data).hexdigest(), "k": k, "m": m, "shard_len": shard_len,
-                "enc": bool(passphrase), "salt": base64.b32encode(salt).decode(), "tag": tag,
-                "zip": int(zipped), "stored": len(stored)}
+    manifest = {"v": 1, "name": os.path.basename(name) or "recovered.bin", "size": len(data), "k": k, "m": m,
+                "sha256": hashlib.sha256(data).hexdigest(), "shard_len": shard_len, "zip": int(zipped),
+                "enc": bool(passphrase), "salt": base64.b32encode(salt).decode(), "tag": tag, "stored": len(stored)}
     return manifest, data_shards + [combine([(coeff(r, c, k), s) for c, s in enumerate(data_shards)],
                                              shard_len) for r in range(m)]
 
@@ -128,17 +122,16 @@ def render_text(manifest, shards):
     head = ["PAPERVAULT SHEET - print me, file me, lose some pages, still recover",
             f"File: {manifest['name']} ({manifest['size']} bytes) SHA-256: {manifest['sha256']}",
             f"Any {manifest['k']} of the {len(shards)} shards below rebuild it. You may lose {manifest['m']}.",
-            manifest_line(manifest), ""]  # second copy at the bottom
+            manifest_line(manifest), ""]  # manifest printed twice; either copy is enough
     tail = ["", manifest_line(manifest), "Recover: decode <file>  Inspect: check <file>  Guided: decode --guided"]
     return "\n".join(head + [shard_line(manifest, i, s) for i, s in enumerate(shards)] + tail) + "\n"
 
 
 STYLE = """body{background:#f4eee1;color:#1c1917;font-family:Georgia,serif;margin:0;padding:32px}
 main{max-width:820px;margin:auto;background:#fffdf7;padding:40px}h1{font-size:34px;margin:0}
-.parity h2{color:#b91c1c}.manifest{font-family:monospace;font-size:11px;word-break:break-all}
+.parity h2{color:#b91c1c}.manifest,.payload{font:11px monospace;word-break:break-all}
 .shard{border-top:2px dashed #a8a29e;padding:14px 0;break-inside:avoid}.shard h2{font-size:28px;margin:0}
-.shard h2 span{font-size:12px;color:#78716c;margin-left:14px}.payload{font:12px/1.7 monospace;word-break:break-all}
-footer{color:#57534e;border-top:2px dashed #a8a29e;padding-top:14px}@media print{body{background:#fff;padding:0}}"""
+.payload{font-size:12px;line-height:1.7}@media print{body{background:#fff;padding:0}}"""
 
 
 def render_html(manifest, shards):
@@ -146,13 +139,13 @@ def render_html(manifest, shards):
     cards = "\n".join(f'<section class="shard {"data" if i < k else "parity"}"><h2>{i + 1:02d}'
                       f'<span>{"DATA" if i < k else "PARITY"} shard {i} of {k + m}</span></h2>'
                       f'<p class="payload">{shard_line(manifest, i, s)}</p></section>' for i, s in enumerate(shards))
-    return f"""<!DOCTYPE html><html lang="en"><head><meta charset="utf-8">
-<title>PaperVault sheet - {name}</title><style>{STYLE}</style></head><body><main><h1>PaperVault</h1>
+    return f"""<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><title>PaperVault - {name}</title>
+<style>{STYLE}</style></head><body><main><h1>PaperVault</h1>
 <p>Print a file. Lose pages. Get it back, byte for byte.<br>{name} - {manifest['size']} bytes
 - any {k} of {k + m} shards rebuild it, so {m} may be lost.</p>
 <p class="manifest">{manifest_line(manifest)}</p>{cards}<p class="manifest">{manifest_line(manifest)}</p>
-<footer>Either manifest copy is enough. Inspect with <code>check</code>, recover with
-<code>decode --guided</code>. SHA-256 must read {manifest['sha256']}.</footer>
+<footer>Either manifest copy is enough. Inspect with <code>check</code>, recover with <code>decode --guided</code>.
+SHA-256 must read {manifest['sha256']}.</footer>
 </main></body></html>"""
 
 
@@ -161,15 +154,29 @@ _b32decode = lambda text: base64.b32decode(
     (t := text.replace(" ", "").upper().translate(str.maketrans("018", "OIB"))) + "=" * (-len(t) % 8))
 
 
+# OCR and retyping confuse these pairs; a repair is accepted only when
+# the shard CRC proves it, and the file SHA-256 still gates the result.
+CONFUSE = {"5": "S", "S": "5", "2": "Z", "Z": "2", "6": "G", "G": "6", "9": "GQ", "Q": "O", "U": "V", "V": "U"}
+
+
+def _repair(payload, crc, shard_len):
+    """Fix one confusable character in a shard, CRC-proven or not at all."""
+    flat = payload.replace(" ", "").upper()
+    for i, c in enumerate(flat if len(flat) <= 2000 else ""):
+        for s in CONFUSE.get(c, ""):
+            try: raw = _b32decode(flat[:i] + s + flat[i + 1:])
+            except ValueError: continue
+            if len(raw) == shard_len and f"{zlib.crc32(raw):08x}" == crc: return raw
+
+
 def _continuation(lines, i, token, expected=None):
     """Absorb wrapped base32 lines a human or printer may have introduced."""
     while (i + 1 < len(lines) and B32_LINE.match(lines[i + 1] or " ")
            and not re.match(r"(MAN[1I]FEST|SHARD)\b", lines[i + 1], re.I)
-           and (expected is None or len(token.replace(" ", "")) < expected)):
+           and (expected is None or len(token.replace(" ", "")) < expected)):  # wrapped payload only
         # only wrapped payload; keyword lines start a new record
         # wrapped payload lines only; keyword lines always start a new record
-        i += 1
-        token += " " + lines[i]
+        i += 1; token += " " + lines[i]
     return i, token
 
 
@@ -188,16 +195,15 @@ def _try_manifest(token):
     ok = (1 <= k <= 64 and m >= 1 and k + m <= 200 and manifest["shard_len"] >= 1
           and 0 <= manifest["size"] <= MAX_SIZE and 0 <= manifest["stored"] <= MAX_SIZE
           and manifest.get("zip") in (0, 1) and isinstance(manifest.get("name"), str)
-          and isinstance(manifest.get("sha256"), str) and len(manifest["sha256"]) == 64
-          and isinstance(manifest.get("enc"), bool))
+          and len(str(manifest.get("sha256"))) == 64 and isinstance(manifest.get("enc"), bool))
     return manifest if ok else None
 
 
 def parse_sheet(text):
-    if not text.strip():
-        raise VaultError("input is empty; feed me a PaperVault sheet")
-    if len(text) > 4_000_000:  # hostile-input cap; real sheets are far smaller
-        raise VaultError("input is far larger than any PaperVault sheet; check the file")
+    if not text.strip() or len(text) > 4_000_000:  # hostile-input cap; real sheets are far smaller
+        raise VaultError("input is empty; feed me a PaperVault sheet" if not text.strip()
+                         else "input is far larger than any PaperVault sheet; check the file")
+    text = text.translate({0xFEFF: None, 0xA0: " ", 9: " "})  # copy-paste damage
     lines = [ln.strip() for ln in re.sub(r"<[^>]+>", "\n", html.unescape(text)).splitlines()]
     # Pass one: the manifest is printed twice and either copy may be the
     # damaged one, so try every candidate, keep the first that validates.
@@ -208,25 +214,30 @@ def parse_sheet(text):
         raise VaultError("no readable MANIFEST line; retype it carefully or find the other copy"
                          if found_any else "no MANIFEST line; this is not a PaperVault sheet")
     k, m = manifest["k"], manifest["m"]
-    expected, shards, corrupt, duplicates = len(base64.b32encode(bytes(manifest["shard_len"]))), {}, [], []
+    expected = len(base64.b32encode(bytes(manifest["shard_len"])))
+    shards, corrupt, duplicates, repaired = {}, [], [], []
     for i, line in enumerate(lines):
         if match := SHARD_RE.match(line):
             index, total, kind, crc, payload = match.groups()
             i, payload = _continuation(lines, i, payload, expected)
             index, total = int(index), int(total)
+            kind_ok = kind.upper().replace("1", "I") == ("DATA" if index < k else "PARITY")
+            shape = total == k + m and 0 <= index < total and kind_ok
+            crc = crc.lower().replace("o", "0")
             try:
                 raw = _b32decode(payload)
-                ok = (total == k + m and 0 <= index < total and len(raw) == manifest["shard_len"]
-                      and kind.upper().replace("1", "I") == ("DATA" if index < k else "PARITY")
-                      and f"{zlib.crc32(raw):08x}" == crc.lower().replace("o", "0"))  # CRC gates trust
+                ok = shape and len(raw) == manifest["shard_len"] and f"{zlib.crc32(raw):08x}" == crc
             except ValueError:
                 ok, raw = False, b""
+            if not ok and shape and index not in shards and (fixed := _repair(payload, crc, manifest["shard_len"])):
+                raw, ok = fixed, True; repaired.append(index)  # named in the report, never silent
             if ok and index not in shards:
                 shards[index] = raw
             else:
                 (duplicates if ok else corrupt).append(index)
-    report = {"missing": [i for i in range(k + m) if i not in shards], "readable": len(shards),
-              "corrupt": sorted(set(corrupt)), "duplicates": sorted(set(duplicates)), "excluded": []}
+    report = {"missing": [i for i in range(k + m) if i not in shards], "readable": len(shards), "excluded": [],
+              "corrupt": sorted(set(corrupt)), "duplicates": sorted(set(duplicates)),
+              "repaired": sorted(set(repaired))}
     # every shard is accounted for by name in the report
     # missing/corrupt/duplicates are reported by name, never silently swallowed
     return manifest, shards, report
@@ -249,8 +260,7 @@ def decode_sheet(text, passphrase=None):
                                          dict(report), passphrase)
             except VaultError:
                 continue
-            report["excluded"] = [index]
-            return plain, report  # named in the CLI report, never silent
+            return plain, {**report, "excluded": [index]}  # named, never silent
         raise
 
 
@@ -269,7 +279,7 @@ def _rebuild(manifest, shards, report, passphrase):
         try:  # cap output so a hostile manifest cannot expand without bound
             plain = zlib.decompressobj().decompress(plain, MAX_SIZE + 1)
         except zlib.error:
-            raise VaultError("compressed payload is damaged; shards are inconsistent")
+            raise VaultError("compressed payload is damaged; shards are inconsistent") from None
     if hashlib.sha256(plain).hexdigest() != manifest["sha256"]:
         raise VaultError("rebuilt file failed its SHA-256 check; shards are inconsistent")
     report.update(name=manifest["name"], sha256=manifest["sha256"])
@@ -277,8 +287,7 @@ def _rebuild(manifest, shards, report, passphrase):
 
 
 USAGE = """PaperVault - print a file, lose pages, get it back byte for byte.
-Usage: python3 papervault.py encode <file> [--pass] | demo | check <sheet|->
-       python3 papervault.py decode <sheet|-> [-o <output>] [--pass] | decode --guided"""
+Usage: encode <file> [--pass] | demo | check <sheet|-> | decode <sheet|-> [-o <out>] [--pass] | decode --guided"""
 
 
 def _passphrase(confirm):
@@ -290,14 +299,14 @@ def _passphrase(confirm):
 
 
 def _require_file(path):
-    if Path(path).is_dir() or not Path(path).is_file():
+    if not Path(path).is_file():
         raise VaultError(f"that is a directory, not a file: {path}" if Path(path).is_dir()
                          else f"no such file: {path}")
     return path
 
 
 _report_line = lambda r: (f"Shards readable: {r['readable']}  MISSING: {r['missing']}  CORRUPT: "
-                          f"{r['corrupt']}  DUPLICATES ignored: {r['duplicates']}")
+                          f"{r['corrupt']}  REPAIRED: {r['repaired']}  DUPLICATES: {r['duplicates']}")
 
 
 def _encode(path, use_pass):
@@ -305,7 +314,7 @@ def _encode(path, use_pass):
     data = Path(path).read_bytes()
     manifest, shards = encode_bytes(path, data, _passphrase(True) if use_pass else None)
     for suffix, sheet in ((".html", render_html), (".txt", render_text)):
-        Path(path + ".papervault" + suffix).write_text(sheet(manifest, shards), "utf-8")
+        Path(f"{path}.papervault{suffix}").write_text(sheet(manifest, shards), "utf-8")
     note = f", compressed to {manifest['stored']} bytes first" if manifest["zip"] else ""
     print(f"OK encoded {manifest['name']} ({len(data)} bytes{note}) into {len(shards)} shards; "
           f"any {manifest['k']} rebuild it, {manifest['m']} may be lost.")
@@ -323,13 +332,10 @@ def _check(path):
     k, total = manifest["k"], manifest["k"] + manifest["m"]
     print(f"{manifest['name']} ({manifest['size']} bytes"
           f"{' - passphrase protected' if manifest['enc'] else ''}) - {total} shards\n" + _report_line(report))
-    # check never writes and never asks for the passphrase
-    if len(shards) >= k:
+    if len(shards) >= k:  # check never writes and never asks for the passphrase
         return print(f"RECOVERABLE: any {k} shards rebuild it; run decode when ready.") or 0
     print(f"NOT RECOVERABLE yet: find {k - len(shards)} more readable shard(s)"
           f"{'; retyping the corrupt ones may do it' if report['corrupt'] else ''}.")
-    # naming the count tells the user exactly what to hunt for
-    # naming the missing count tells the user exactly what to hunt for
     return 1  # exit code lets scripts gate on recoverability
 
 
@@ -340,47 +346,43 @@ def _write_recovered(plain, report, output=None):
         raise VaultError(f"{output} already exists; choose another name with -o")
     Path(output).write_bytes(plain)
     excluded = f"  EXCLUDED foreign shard: {report['excluded']}" if report["excluded"] else ""
-    print(f"RECOVERED {report['name']} ({len(plain)} bytes) -> {output}\n"
-          + _report_line(report) + excluded + f"\nSHA-256 match: {report['sha256']}")
+    print(f"RECOVERED {report['name']} ({len(plain)} bytes) -> {output}\n{_report_line(report)}{excluded}"
+          f"\nSHA-256 match: {report['sha256']}")
 
 
 def _guided(use_pass):
     """Recovery ceremony: paste shards one by one, watch the map fill in."""
-    print("Guided recovery: paste MANIFEST first, then shard lines one by one.\n"
-          "The shard map shows missing pages; I stop when recovery is possible.")
-    collected, prompt = [], lambda: print("shard> ", end="", flush=True)
-    prompt()
-    for line in sys.stdin:
-        if line.strip():
-            collected.append(line)
+    print("Guided recovery: paste MANIFEST, then shards one by one; I stop when recovery is possible.")
+    collected = []
+    while True:  # EOF or enough shards ends the ceremony
+        try:
+            line = input("shard> ")
+        except EOFError:
+            break
+        collected += [line] if line.strip() else []
         try:
             manifest, shards, _ = parse_sheet("\n".join(collected))
         except VaultError:
-            prompt()
-            continue
-        print(f"shard map [{''.join('#' if i in shards else '.' for i in range(manifest['k'] + manifest['m']))}] "
-              f"readable {len(shards)}/{manifest['k'] + manifest['m']}, need {manifest['k']}")
+            continue  # manifest not readable yet; keep collecting
+        total = manifest['k'] + manifest['m']
+        shard_map = "".join("#" if i in shards else "." for i in range(total))
+        print(f"shard map [{shard_map}] readable {len(shards)}/{total}, need {manifest['k']}")
         if len(shards) >= manifest["k"]:
             break
-        prompt()
     plain, report = decode_sheet("\n".join(collected), _passphrase(False) if use_pass else None)
     _write_recovered(plain, report)
-
-
-def _decode(path, output, use_pass):
-    plain, report = decode_sheet(_read_sheet(path), _passphrase(False) if use_pass else None)
-    _write_recovered(plain, report, output)
 
 
 def _demo():
     manifest, shards = encode_bytes("demo-note.txt",
                                     sample := ("PaperVault demo: spare key under the blue pot.\n" * 80).encode())
-    kept = [ln for ln in render_text(manifest, shards).splitlines() if not ln.startswith(("SHARD 0/", "SHARD 1/"))]
+    kept = "\n".join(ln for ln in render_text(manifest, shards).splitlines()
+                     if not ln.startswith(("SHARD 0/", "SHARD 1/")))
     damaged = re.sub(r"(SHARD 2/\d+ DATA [0-9a-f]+ )([A-Z2-7])",
-                     lambda mo: mo.group(1) + ("A" if mo.group(2) != "A" else "B"), "\n".join(kept))
+                     lambda mo: mo.group(1) + ("A" if mo.group(2) != "A" else "B"), kept)
     # shards 0-1 lost, shard 2 mistyped: parity plus checksum must save it
-    print(f"Encoded {len(sample)} bytes into {manifest['k'] + manifest['m']} shards (any {manifest['k']} "
-          "rebuild it). Damage: shards 0-1 lost, shard 2 mistyped.")
+    print(f"Encoded {len(sample)} bytes into {manifest['k'] + manifest['m']} shards (any {manifest['k']} rebuild). "
+          "Damage: shards 0-1 lost, shard 2 mistyped.")
     plain, report = decode_sheet(damaged)
     assert plain == sample
     print(f"RECOVERED {len(plain)} bytes  MISSING: {report['missing']}  CORRUPT: {report['corrupt']}"
@@ -390,16 +392,17 @@ def _demo():
 def main(argv=None):
     args = list(sys.argv[1:] if argv is None else argv)
     use_pass, guided = "--pass" in args, "--guided" in args  # flags may sit anywhere
-    args = [a for a in args if a not in ("--pass", "--guided")]
+    args = [a for a in args if a not in ("--pass", "--guided")]  # strip flags, keep operands
     try:
-        if args in (["--help"], ["-h"], ["help"]) or args == ["demo"] and not use_pass:
+        if args in (["--help"], ["-h"], ["help"], ["demo"]) and not use_pass:
             print(USAGE) if args != ["demo"] else _demo()
         elif len(args) == 2 and args[0] in ("encode", "check") and (args[0] == "encode" or not use_pass):
             return _encode(args[1], use_pass) or 0 if args[0] == "encode" else _check(args[1])
         elif args == ["decode"] and guided:
             _guided(use_pass)
-        elif args[:1] == ["decode"] and (len(args) == 2 or (len(args) == 4 and args[2] == "-o")):
-            _decode(args[1], args[3] if len(args) == 4 else None, use_pass)
+        elif args[:1] == ["decode"] and len(args) in (2, 4) and args[2:3] in ([], ["-o"]):
+            plain, report = decode_sheet(_read_sheet(args[1]), _passphrase(False) if use_pass else None)
+            _write_recovered(plain, report, args[3] if len(args) == 4 else None)
         else:
             return print(USAGE, file=sys.stderr) or 2
     except (VaultError, OSError) as exc:

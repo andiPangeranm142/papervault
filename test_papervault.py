@@ -294,5 +294,63 @@ class DamageToleranceTests(unittest.TestCase):
                 self.assertEqual(fh.read(), data)
 
 
+class RepairRoundTwoTests(unittest.TestCase):
+    def _k_only(self, text):
+        return "\n".join(ln for ln in text.splitlines() if " PARITY " not in ln)
+
+    def _damage_shard0(self, text, old, new):
+        lines = []
+        for ln in text.splitlines():
+            if ln.startswith("SHARD 0/"):
+                parts = ln.split(" ", 5)
+                assert old in parts[5], "fixture must contain the damaged char"
+                ln = " ".join(parts[:5] + [parts[5].replace(old, new, 1)])
+            lines.append(ln)
+        return "\n".join(lines)
+
+    def test_ocr_confusion_repaired_by_crc_without_spares(self):
+        data = b"seed phrase backup test " * 40
+        text, manifest, _ = sheet_for(data)
+        for old, new in (("S", "5"), ("Z", "2"), ("G", "6")):
+            with self.subTest(old=old):
+                damaged = self._k_only(self._damage_shard0(text, old, new))
+                plain, report = pv.decode_sheet(damaged)
+                self.assertEqual(plain, data)
+                self.assertEqual(report["repaired"], [0])
+                self.assertEqual(report["corrupt"], [])
+
+    def test_unrepairable_damage_stays_corrupt(self):
+        data = b"seed phrase backup test " * 40
+        text, manifest, _ = sheet_for(data)
+        damaged = self._damage_shard0(text, "S", "5")
+        lines = []
+        for ln in damaged.splitlines():
+            if ln.startswith("SHARD 0/"):
+                parts = ln.split(" ", 5)
+                ln = " ".join(parts[:5] + [parts[5].replace("Z", "2", 1)])
+            lines.append(ln)
+        plain, report = pv.decode_sheet("\n".join(lines))  # spares save it
+        self.assertEqual(plain, data)
+        self.assertEqual(report["corrupt"], [0])
+        self.assertEqual(report["repaired"], [])
+
+    def test_copy_paste_damage_tolerated(self):
+        data = b"seed phrase backup test " * 40
+        text, manifest, _ = sheet_for(data)
+        bom = text.replace("MANIFEST ", "\ufeffMANIFEST ")
+        plain, _ = pv.decode_sheet(self._k_only(bom))
+        self.assertEqual(plain, data)
+        for sep in ("\u00a0", "\t"):
+            lines = []
+            for ln in text.splitlines():
+                if ln.startswith("SHARD 0/"):
+                    parts = ln.split(" ", 5)
+                    ln = " ".join(parts[:5] + [parts[5].replace(" ", sep)])
+                lines.append(ln)
+            plain, report = pv.decode_sheet(self._k_only("\n".join(lines)))
+            self.assertEqual(plain, data)
+            self.assertEqual(report["corrupt"], [])
+
+
 if __name__ == "__main__":
     unittest.main()
