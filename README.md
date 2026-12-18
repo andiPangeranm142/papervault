@@ -8,7 +8,7 @@ still rebuild the original file exactly. Recovery is proven by SHA-256, not
 by eyeballing the output.
 
 **Discipline: Sprint** (Code Olympics Winter Championship 2026). One Python
-file, standard library only, 295 counted lines by the official
+file, standard library only, 298 counted lines by the official
 `sprint_count.py` in this repo (limit 300). Tests and this README are free
 under the Sprint rules and are not counted.
 
@@ -21,7 +21,7 @@ python3 papervault.py demo
 ```
 
 The demo encodes a sample note, simulates two lost shards and one mistyped
-shard, recovers the note, and prints the matching SHA-256. A 37 second
+shard, recovers the note, and prints the matching SHA-256. A short
 video walkthrough is in [demo.mp4](demo.mp4).
 
 Encode a real file (up to 256 KiB):
@@ -32,7 +32,12 @@ python3 papervault.py encode will.txt
 
 That writes `will.txt.papervault.html`, a printable sheet with one numbered
 card per shard, and `will.txt.papervault.txt`, the same shards as plain text.
-Print the HTML sheet. Parity shards are printed in red.
+Print the HTML sheet. Parity shards are printed in red, every card carries
+the set fingerprint (the first eight characters of the file SHA-256) so
+pages from two different printouts are easy to tell apart, and a shard map
+at the top shows the whole set at a glance. Encode refuses to overwrite
+sheet files that already exist, so a second run can never clobber the only
+copy of a sheet.
 
 Recover from a sheet, a text file of shard lines, or standard input:
 
@@ -44,7 +49,10 @@ cat rescued-lines.txt | python3 papervault.py decode -
 
 Decode ignores foreign lines and duplicate shards, rejects any shard whose
 checksum does not match, and reports exactly which shards were missing,
-corrupt, or duplicated. If too few readable shards remain, it says how many
+corrupt, repaired, or duplicated. Pages mixed in from another printout are
+harder: a foreign shard passes its own checksum yet poisons the rebuild.
+When spare shards allow it, PaperVault searches for the foreign shards,
+excludes them by name in the report, and recovers anyway. If too few readable shards remain, it says how many
 more you need and writes nothing.
 
 Before decoding a damaged sheet, inspect it. `check` writes nothing and
@@ -56,7 +64,7 @@ python3 papervault.py check rescued-lines.txt
 
 ```text
 will.txt (960 bytes) - 6 shards
-Shards readable: 4  MISSING: [4, 5]  CORRUPT: []  REPAIRED: [0]  DUPLICATES: []
+shard map [####..] readable 4  MISSING: [4, 5]  CORRUPT: []  REPAIRED: [0]  DUPLICATES: []
 RECOVERABLE: any 4 shards rebuild it; run decode when ready.
 ```
 
@@ -143,7 +151,7 @@ python3 -m unittest -v
 python3 sprint_count.py
 ```
 
-27 tests cover the parts that must not break: every k-subset of shards
+33 tests cover the parts that must not break: every k-subset of shards
 recovering the file, corrupt, duplicate, and foreign shard handling, HTML
 sheets decoding, empty and 256 KiB files, the size cap, passphrase round
 trips and wrong passphrases, CLI bad input never producing a traceback, a
@@ -151,8 +159,11 @@ killed manifest copy, a fully retyped lowercase sheet with 0/O and 1/I
 confusions, fuzzed manifests, the check command writing nothing, and
 compression shrinking a large text file, guided recovery walking
 shard by shard, CRC-proven repair of OCR lookalike damage with no spares
-left, unrepairable damage staying corrupt, and copy-paste damage from a
-PDF or browser paste.
+left, unrepairable damage staying corrupt, copy-paste damage from a
+PDF or browser paste, a giant shard index never producing a traceback,
+two foreign shards from a mixed printout excluded by name, encode
+refusing to clobber an existing sheet, and every printed card naming
+its set.
 
 ## Decisions worth naming
 

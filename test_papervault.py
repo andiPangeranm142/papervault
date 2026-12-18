@@ -352,5 +352,62 @@ class RepairRoundTwoTests(unittest.TestCase):
             self.assertEqual(report["corrupt"], [])
 
 
+class RoundThreeTests(unittest.TestCase):
+    def test_giant_shard_index_never_tracebacks(self):
+        text, manifest, _ = sheet_for(b"hello paper")
+        evil = text + "\nSHARD " + "9" * 5000 + "/6 DATA deadbeef AAAA\n"
+        plain, _ = pv.decode_sheet(evil)
+        self.assertEqual(plain, b"hello paper")
+
+    def test_two_foreign_shards_excluded_when_spares_allow(self):
+        data_a, data_b = b"A" * 3000, b"B" * 3000
+        text_a, manifest_a, _ = sheet_for(data_a, "a.txt")
+        _, manifest_b, shards_b = sheet_for(data_b, "b.txt")
+        foreign = [pv.shard_line(manifest_b, i, shards_b[i]) for i in (0, 1)]
+        lines = [ln for ln in text_a.splitlines()
+                 if not ln.startswith(("SHARD 0/", "SHARD 1/"))]
+        plain, report = pv.decode_sheet("\n".join(lines + foreign))
+        self.assertEqual(plain, data_a)
+        self.assertEqual(report["excluded"], [0, 1])
+
+    def test_encode_refuses_to_clobber_existing_sheet(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            target = os.path.join(tmp, "will.txt")
+            with open(target, "w") as fh:
+                fh.write("secret")
+            with open(target + ".papervault.txt", "w") as fh:
+                fh.write("MY ONLY COPY")
+            with self.assertRaises(pv.VaultError):
+                pv._encode(target, False)
+            with open(target + ".papervault.txt") as fh:
+                self.assertEqual(fh.read(), "MY ONLY COPY")
+
+    def test_corrupt_copy_then_good_copy_reports_clean(self):
+        data = b"seed phrase backup test " * 40
+        text, manifest, _ = sheet_for(data)
+        lines = []
+        for ln in text.splitlines():
+            if ln.startswith("SHARD 3/"):
+                parts = ln.split(" ", 5)
+                first = "A" if parts[5][0] != "A" else "B"
+                lines.append(" ".join(parts[:5] + [first + parts[5][1:]]))
+            lines.append(ln)
+        _, _, report = pv.parse_sheet("\n".join(lines))
+        self.assertEqual(report["corrupt"], [])
+
+    def test_env_passphrase_skips_confirm_prompt(self):
+        os.environ["PAPERVAULT_PASSPHRASE"] = "correct horse"
+        try:
+            self.assertEqual(pv._passphrase(True), "correct horse")
+        finally:
+            del os.environ["PAPERVAULT_PASSPHRASE"]
+
+    def test_html_sheet_names_its_set_on_every_card(self):
+        manifest, shards = pv.encode_bytes("will.txt", b"hello paper")
+        page = pv.render_html(manifest, shards)
+        self.assertGreaterEqual(page.count(manifest["sha256"][:8]), len(shards))
+        self.assertIn("shard map", page.lower())
+
+
 if __name__ == "__main__":
     unittest.main()
