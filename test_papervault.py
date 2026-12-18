@@ -88,6 +88,17 @@ class SheetFormatTests(unittest.TestCase):
         got, _ = pv.decode_sheet(pv.render_html(manifest, shards))
         self.assertEqual(got, data)
 
+    def test_foreign_shard_is_excluded_and_file_recovers(self):
+        data = b"the real letter contents here" * 40
+        text, manifest, _ = sheet_for(data)
+        other, _, _ = sheet_for(b"X" * len(data), name="other.txt")
+        foreign = next(ln for ln in other.splitlines() if ln.startswith("SHARD 3/"))
+        lines = [foreign if ln.startswith("SHARD 3/") else ln
+                 for ln in text.splitlines()]
+        got, report = pv.decode_sheet("\n".join(lines))
+        self.assertEqual(got, data)
+        self.assertEqual(report["excluded"], [3])
+
     def test_garbage_input_fails_cleanly(self):
         with self.assertRaises(pv.VaultError):
             pv.decode_sheet("this is not a sheet at all")

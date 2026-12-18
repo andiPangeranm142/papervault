@@ -95,8 +95,8 @@ python3 -m unittest -v
 python3 sprint_count.py
 ```
 
-15 tests cover the parts that must not break: every k-subset of shards
-recovering the file, corrupt and duplicate shard handling, HTML sheets
+16 tests cover the parts that must not break: every k-subset of shards
+recovering the file, corrupt, duplicate, and foreign shard handling, HTML sheets
 decoding, empty and 256 KiB files, the size cap, passphrase round trips and
 wrong passphrases, and CLI bad input never producing a traceback.
 
