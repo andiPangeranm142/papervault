@@ -184,5 +184,94 @@ class CliTests(unittest.TestCase):
         self.assertIn("SHA-256 match", result.stdout)
 
 
+class DamageToleranceTests(unittest.TestCase):
+    """Upgrade: the sheet must survive how paper actually gets damaged."""
+
+    def test_manifest_is_repeated_and_one_copy_may_die(self):
+        data = random.Random(3).randbytes(2000)
+        text, manifest, shards = sheet_for(data)
+        copies = [ln for ln in text.splitlines() if ln.startswith("MANIFEST ")]
+        self.assertGreaterEqual(len(copies), 2, "manifest must not be a single point of failure")
+        lines, killed = [], False
+        for ln in text.splitlines():
+            if ln.startswith("MANIFEST ") and not killed:
+                ln = ln[:20] + ("A" if ln[20] != "A" else "B") + ln[21:]
+                killed = True
+            lines.append(ln)
+        got, _ = pv.decode_sheet("\n".join(lines))
+        self.assertEqual(got, data)
+        html_text = pv.render_html(manifest, shards)
+        self.assertGreaterEqual(html_text.count("MANIFEST "), 2)
+
+    def test_retyped_sheet_survives_case_spacing_and_confusables(self):
+        data = random.Random(5).randbytes(2000)
+        text, _, _ = sheet_for(data)
+        retyped = text.lower().replace("o", "0").replace("i", "1")
+        retyped = retyped.replace("shard ", "shard  ").replace(" data ", "  data\t")
+        got, _ = pv.decode_sheet(retyped)
+        self.assertEqual(got, data)
+
+    def test_fuzzed_manifest_never_tracebacks(self):
+        manifest, shards = pv.encode_bytes("x.bin", b"A" * 1000)
+        shard_lines = "\n".join(pv.shard_line(manifest, i, s) for i, s in enumerate(shards))
+        for mut in ({"k": "4"}, {"shard_len": "9"}, {"size": "5"}, {"m": None},
+                    {"k": True}, {"enc": True, "salt": "!!!", "tag": "x"},
+                    {"enc": True, "salt": "", "tag": ""}, {"sha256": 7}):
+            bad = dict(manifest)
+            bad.update(mut)
+            with self.assertRaises(pv.VaultError, msg=str(mut)):
+                pv.decode_sheet(pv.manifest_line(bad) + "\n" + shard_lines, "pw")
+
+    def test_check_command_reports_without_writing(self):
+        data = random.Random(9).randbytes(2000)
+        text, manifest, _ = sheet_for(data)
+        damaged = "\n".join(ln for ln in text.splitlines()
+                            if not ln.startswith(("SHARD 0/", "SHARD 1/")))
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "sheet.txt")
+            with open(path, "w") as fh:
+                fh.write(damaged)
+            result = subprocess.run([sys.executable, "papervault.py", "check", path],
+                                    capture_output=True, text=True)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn("RECOVERABLE", result.stdout)
+            self.assertIn("MISSING: [0, 1]", result.stdout)
+            self.assertEqual(os.listdir(tmp), ["sheet.txt"], "check must write nothing")
+            hopeless = "\n".join(ln for ln in damaged.splitlines()
+                                 if not ln.startswith("SHARD 2/"))
+            with open(path, "w") as fh:
+                fh.write(hopeless)
+            result = subprocess.run([sys.executable, "papervault.py", "check", path],
+                                    capture_output=True, text=True)
+            self.assertEqual(result.returncode, 1)
+            self.assertIn("NOT RECOVERABLE", result.stdout)
+            self.assertIn("more", result.stdout)
+
+    def test_compressible_file_needs_far_fewer_shards(self):
+        data = b"the quick brown fox jumps over the lazy dog\n" * 4500
+        manifest, shards = pv.encode_bytes("big.txt", data)
+        self.assertLess(len(shards), 20, "198 KiB of text must not print as 85 shards")
+        got, _ = pv.decode_sheet(pv.render_text(manifest, shards))
+        self.assertEqual(got, data)
+
+    def test_compression_with_passphrase_and_loss(self):
+        data = b"secret diary entry, day one. " * 300
+        text, manifest, _ = sheet_for(data, passphrase="correct horse")
+        lines = [ln for ln in text.splitlines() if not ln.startswith("SHARD 0/")]
+        got, _ = pv.decode_sheet("\n".join(lines), "correct horse")
+        self.assertEqual(got, data)
+        with self.assertRaises(pv.VaultError):
+            pv.decode_sheet(text, "wrong horse")
+
+    def test_help_and_directory_errors_are_clean(self):
+        for args, code, needle in ((["--help"], 0, "Usage"),
+                                   (["encode", tempfile.gettempdir()], 1, "directory")):
+            result = subprocess.run([sys.executable, "papervault.py"] + args,
+                                    capture_output=True, text=True)
+            self.assertEqual(result.returncode, code, result.stderr)
+            self.assertIn(needle, result.stdout + result.stderr)
+            self.assertNotIn("Traceback", result.stderr)
+
+
 if __name__ == "__main__":
     unittest.main()
