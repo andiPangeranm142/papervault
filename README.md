@@ -8,7 +8,7 @@ still rebuild the original file exactly. Recovery is proven by SHA-256, not
 by eyeballing the output.
 
 **Discipline: Sprint** (Code Olympics Winter Championship 2026). One Python
-file, standard library only, 286 counted lines by the official
+file, standard library only, 295 counted lines by the official
 `sprint_count.py` in this repo (limit 300). Tests and this README are free
 under the Sprint rules and are not counted.
 
@@ -47,6 +47,29 @@ checksum does not match, and reports exactly which shards were missing,
 corrupt, or duplicated. If too few readable shards remain, it says how many
 more you need and writes nothing.
 
+Before decoding a damaged sheet, inspect it. `check` writes nothing and
+does not need the passphrase:
+
+```bash
+python3 papervault.py check rescued-lines.txt
+```
+
+```text
+will.txt (2400 bytes) - 13 shards
+Shards readable: 10  MISSING: [0, 1, 2]  CORRUPT: [2]  DUPLICATES ignored: []
+RECOVERABLE: any 10 shards rebuild it; run decode when ready.
+```
+
+The exit code is 0 when the sheet can recover and 1 when it cannot, so a
+script can gate on it. When it cannot, check says how many more readable
+shards to find, and whether retyping the corrupt ones could close the gap.
+
+Retyping is a supported path, not a hope. The parser accepts lowercase,
+extra spacing, wrapped lines, and the classic handwriting confusions
+0/O, 1/I, and 8/B, in the payload and in the MANIFEST and PARITY keywords.
+That tolerance is safe because every shard still has to pass its CRC32
+before it is trusted, and the rebuilt file still has to match its SHA-256.
+
 Optional passphrase:
 
 ```bash
@@ -66,9 +89,16 @@ k adapts to file size, aiming at roughly 256 bytes per shard, with
 m = max(2, k/3) parity shards. Each shard line carries its number, a CRC32
 checksum, and its payload in grouped base32, which survives being retyped by
 hand better than hex or base64. A manifest line records the file name, size,
-SHA-256, and shard geometry. The decoder strips HTML markup, so the printed
-sheet and the text twin decode through the same path, and wrapped lines from
-a printer or a scanner paste are stitched back together.
+SHA-256, and shard geometry. It is printed twice, at the top and the bottom
+of the sheet, and either copy is enough: losing the first page must not lose
+the file. The decoder strips HTML markup, so the printed sheet and the text
+twin decode through the same path, and wrapped lines from a printer or a
+scanner paste are stitched back together.
+
+Paper is expensive, so files over 8 KiB are compressed before sharding when
+that actually shrinks the sheet. A 198 KiB text file that would have printed
+as 85 shards prints as a handful instead. Small files, and files that do not
+compress, are stored as they are. The manifest records which happened.
 
 Two implementation choices keep this fast enough in pure Python: multiplying
 a shard by a field constant uses `bytes.translate` with a cached 256-entry
@@ -96,17 +126,23 @@ python3 -m unittest -v
 python3 sprint_count.py
 ```
 
-16 tests cover the parts that must not break: every k-subset of shards
-recovering the file, corrupt, duplicate, and foreign shard handling, HTML sheets
-decoding, empty and 256 KiB files, the size cap, passphrase round trips and
-wrong passphrases, and CLI bad input never producing a traceback.
+23 tests cover the parts that must not break: every k-subset of shards
+recovering the file, corrupt, duplicate, and foreign shard handling, HTML
+sheets decoding, empty and 256 KiB files, the size cap, passphrase round
+trips and wrong passphrases, CLI bad input never producing a traceback, a
+killed manifest copy, a fully retyped lowercase sheet with 0/O and 1/I
+confusions, fuzzed manifests, the check command writing nothing, and
+compression shrinking a large text file.
 
 ## Decisions worth naming
 
 - One file, no dependencies. A recovery tool you might run in ten years
   should not need a package index to still exist.
 - Base32 with grouped characters and a checksum per shard, because the
-  realistic damage model is a human retyping a faded page.
+  realistic damage model is a human retyping a faded page. The parser
+  forgives the confusions humans make and lets the checksum be the judge.
+- The manifest is printed twice. A backup whose index page is a single
+  point of failure is not a backup.
 - The decoder is forgiving about everything except the math. Extra lines,
   duplicates, and markup are ignored or reported; a rebuilt file that fails
   its SHA-256 is never written.
