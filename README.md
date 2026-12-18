@@ -21,7 +21,8 @@ python3 papervault.py demo
 ```
 
 The demo encodes a sample note, simulates two lost shards and one mistyped
-shard, recovers the note, and prints the matching SHA-256.
+shard, recovers the note, and prints the matching SHA-256. A 37 second
+video walkthrough is in [demo.mp4](demo.mp4).
 
 Encode a real file (up to 256 KiB):
 

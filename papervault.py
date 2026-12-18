@@ -79,7 +79,7 @@ def invert(matrix):
         if pivot is None:
             raise VaultError("shard set cannot rebuild the file; add different shards")
         aug[col], aug[pivot] = aug[pivot], aug[col]
-        aug[col] = [gf_mul(v, gf_inv(aug[col][col])) for v in aug[col]]
+        inv = gf_inv(aug[col][col]); aug[col] = [gf_mul(v, inv) for v in aug[col]]
         for r in range(n):
             if r != col and (factor := aug[r][col]):
                 aug[r] = [v ^ gf_mul(factor, q) for v, q in zip(aug[r], aug[col])]
