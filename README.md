@@ -70,6 +70,16 @@ extra spacing, wrapped lines, and the classic handwriting confusions
 That tolerance is safe because every shard still has to pass its CRC32
 before it is trusted, and the rebuilt file still has to match its SHA-256.
 
+Guided recovery, for the day you are holding the actual paper:
+
+```bash
+python3 papervault.py decode --guided
+```
+
+Paste the manifest, then shard lines one by one. After each line the
+shard map shows which pages are still missing, and PaperVault stops as
+soon as enough shards are readable and writes the recovered file.
+
 Optional passphrase:
 
 ```bash
@@ -126,13 +136,14 @@ python3 -m unittest -v
 python3 sprint_count.py
 ```
 
-23 tests cover the parts that must not break: every k-subset of shards
+24 tests cover the parts that must not break: every k-subset of shards
 recovering the file, corrupt, duplicate, and foreign shard handling, HTML
 sheets decoding, empty and 256 KiB files, the size cap, passphrase round
 trips and wrong passphrases, CLI bad input never producing a traceback, a
 killed manifest copy, a fully retyped lowercase sheet with 0/O and 1/I
 confusions, fuzzed manifests, the check command writing nothing, and
-compression shrinking a large text file.
+compression shrinking a large text file, and guided recovery walking
+shard by shard.
 
 ## Decisions worth naming
 

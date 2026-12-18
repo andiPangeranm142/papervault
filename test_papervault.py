@@ -273,5 +273,26 @@ class DamageToleranceTests(unittest.TestCase):
             self.assertNotIn("Traceback", result.stderr)
 
 
+    def test_guided_recovery_walks_shard_by_shard(self):
+        data = random.Random(13).randbytes(1500)
+        text, manifest, _ = sheet_for(data)
+        k = manifest["k"]
+        feed = [ln for ln in text.splitlines()
+                if ln.startswith("MANIFEST ")][:1]
+        feed += [ln for ln in text.splitlines() if ln.startswith("SHARD ")][:k]
+        with tempfile.TemporaryDirectory() as tmp:
+            result = subprocess.run(
+                [sys.executable, os.path.join(os.getcwd(), "papervault.py"),
+                 "decode", "--guided"],
+                input="\n".join(feed) + "\n", capture_output=True, text=True, cwd=tmp)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn("shard map", result.stdout)
+            self.assertIn("RECOVERED", result.stdout)
+            recovered = [f for f in os.listdir(tmp) if f.endswith("note.txt")]
+            self.assertEqual(len(recovered), 1)
+            with open(os.path.join(tmp, recovered[0]), "rb") as fh:
+                self.assertEqual(fh.read(), data)
+
+
 if __name__ == "__main__":
     unittest.main()
