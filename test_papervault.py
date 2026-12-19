@@ -487,5 +487,39 @@ class RoundFourDegradationTests(unittest.TestCase):
         self.assertEqual(plain, data)
 
 
+class RoundFiveTests(unittest.TestCase):
+    def test_large_file_shard_repair_without_spares(self):
+        # Incompressible 100 KiB: shard payload passes 2000 chars, where
+        # one-character OCR repair used to give up silently.
+        data = random.Random(11).randbytes(100000)
+        manifest, shards = pv.encode_bytes("big.bin", data)
+        lines = []
+        for ln in pv.render_text(manifest, shards).splitlines():
+            if any(ln.startswith(f"SHARD {i}/") for i in range(manifest["k"], manifest["k"] + manifest["m"])):
+                continue
+            if ln.startswith("SHARD 0/"):
+                parts = ln.split(" ", 4)
+                parts[4] = parts[4].replace("S", "5", 1)
+                ln = " ".join(parts)
+            lines.append(ln)
+        plain, report = pv.decode_sheet("\n".join(lines))
+        self.assertEqual(plain, data)
+        self.assertEqual(report["repaired"], [0])
+
+    def test_foreign_manifest_page_mixed_in_still_recovers(self):
+        # A manifest page from another printout filed in front must not
+        # poison recovery when the right manifest is also present.
+        data = b"alpha " * 400
+        mine = pv.encode_bytes("a.txt", data)
+        other = pv.encode_bytes("b.txt", b"bravo " * 400)
+        foreign = [ln for ln in pv.render_text(*other).splitlines() if ln.startswith("MANIFEST")][:1]
+        plain, report = pv.decode_sheet("\n".join(foreign + pv.render_text(*mine).splitlines()))
+        self.assertEqual(plain, data)
+        self.assertEqual(report["name"], "a.txt")
+
+    def test_guided_with_operand_is_usage_error(self):
+        self.assertEqual(pv.main(["decode", "sheet.txt", "--guided"]), 2)
+
+
 if __name__ == "__main__":
     unittest.main()

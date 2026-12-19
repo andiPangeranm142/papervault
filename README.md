@@ -52,7 +52,9 @@ checksum does not match, and reports exactly which shards were missing,
 corrupt, repaired, or duplicated. Pages mixed in from another printout are
 harder: a foreign shard passes its own checksum yet poisons the rebuild.
 When spare shards allow it, PaperVault searches for the foreign shards,
-excludes them by name in the report, and recovers anyway. If too few readable shards remain, it says how many
+excludes them by name in the report, and recovers anyway. A whole manifest
+page from another printout filed in front is handled the same way: each
+distinct manifest is tried until one rebuilds the file. If too few readable shards remain, it says how many
 more you need and writes nothing.
 
 Before decoding a damaged sheet, inspect it. `check` writes nothing and
@@ -141,8 +143,12 @@ missing data shards, so the matrix being inverted is at most m by m.
   error, never a silent truncation.
 - There is no OCR. Decode input is text: the saved sheet, a scan converted to
   text, or shard lines typed by hand. One lookalike character per shard can
-  be repaired and proven by CRC; two in the same shard cannot, and that
-  shard is reported corrupt so parity has to cover it.
+  be repaired and proven by CRC, at any file size; two in the same shard
+  cannot, and that shard is reported corrupt so parity has to cover it.
+  In simulated scanner damage, sheets with 0.3 percent of confusable
+  characters swapped recovered 29 times in 30, and 24 in 30 at 1 percent,
+  failing cleanly and by name the rest of the time. A physical print and
+  scan round trip has not been tested.
 - The passphrase layer is PBKDF2 plus a SHAKE-256 keystream with an HMAC tag,
   so a wrong passphrase fails cleanly instead of producing garbage. It is
   reasonable protection for a printed sheet in a drawer. It is not audited
@@ -157,7 +163,7 @@ python3 -m unittest -v
 python3 sprint_count.py
 ```
 
-39 tests cover the parts that must not break: every k-subset of shards
+42 tests cover the parts that must not break: every k-subset of shards
 recovering the file, corrupt, duplicate, and foreign shard handling, HTML
 sheets decoding, empty and 256 KiB files, the size cap, passphrase round
 trips and wrong passphrases, CLI bad input never producing a traceback, a
@@ -172,8 +178,10 @@ refusing to clobber an existing sheet, every printed card naming
 its set, and simulated print degradation end to end: hyphen-wrapped
 payloads and manifests, OCR-damaged shard headers, indexes and checksum
 fields, zero-width characters, a one-character-damaged manifest in both
-copies, and a combined disaster of lost pages, lookalike damage, hyphen
-wraps, and lowercase retyping.
+copies, a combined disaster of lost pages, lookalike damage, hyphen
+wraps, and lowercase retyping, one-character repair on a 100 KiB file
+with no spares left, a foreign manifest page mixed in front of the right
+sheet, and guided recovery rejecting a stray operand.
 
 ## Decisions worth naming
 
