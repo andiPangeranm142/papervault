@@ -73,15 +73,21 @@ script can gate on it. When it cannot, check says how many more readable
 shards to find, and whether retyping the corrupt ones could close the gap.
 
 Retyping is a supported path, not a hope. The parser accepts lowercase,
-extra spacing, wrapped lines, tabs and non-breaking spaces from a PDF
-paste, a stray byte order mark, and the classic handwriting confusions
-0/O, 1/I, and 8/B. When a scanner or a tired human swaps one character
-for a lookalike, 5 for S, 2 for Z, 6 or 9 for G, Q for O, U for V, the
-shard is not thrown away: PaperVault tries the lookalike repairs and
-accepts one only when the shard CRC32 proves it, then names the shard
-under REPAIRED in the report. Damage it cannot prove stays CORRUPT.
-That tolerance is safe because every shard still has to pass its CRC32
-before it is trusted, and the rebuilt file still has to match its SHA-256.
+extra spacing, wrapped lines, hyphen-wrapped lines from a printer or PDF
+reflow, tabs and non-breaking spaces from a PDF paste, zero-width
+characters, a stray byte order mark, and the classic handwriting
+confusions 0/O, 1/I, and 8/B. Scanner damage to the shard header itself
+is tolerated too: 5HARD, OATA, PAR1TY, an index read as I or O, and a
+checksum field with s or l in it. When a scanner or a tired human swaps
+one character for a lookalike, 5 for S, 2 for Z, 6 or 9 for G, Q for O,
+U for V, the shard is not thrown away: PaperVault tries the lookalike
+repairs and accepts one only when the shard CRC32 proves it, then names
+the shard under REPAIRED in the report. The same one-character repair
+applies to the manifest when both printed copies are damaged, validated
+by the manifest structure and reported as MANIFEST-REPAIRED. Damage it
+cannot prove stays CORRUPT. That tolerance is safe because every shard
+still has to pass its CRC32 before it is trusted, and the rebuilt file
+still has to match its SHA-256.
 
 Guided recovery, for the day you are holding the actual paper:
 
@@ -151,7 +157,7 @@ python3 -m unittest -v
 python3 sprint_count.py
 ```
 
-33 tests cover the parts that must not break: every k-subset of shards
+39 tests cover the parts that must not break: every k-subset of shards
 recovering the file, corrupt, duplicate, and foreign shard handling, HTML
 sheets decoding, empty and 256 KiB files, the size cap, passphrase round
 trips and wrong passphrases, CLI bad input never producing a traceback, a
@@ -162,16 +168,26 @@ shard by shard, CRC-proven repair of OCR lookalike damage with no spares
 left, unrepairable damage staying corrupt, copy-paste damage from a
 PDF or browser paste, a giant shard index never producing a traceback,
 two foreign shards from a mixed printout excluded by name, encode
-refusing to clobber an existing sheet, and every printed card naming
-its set.
+refusing to clobber an existing sheet, every printed card naming
+its set, and simulated print degradation end to end: hyphen-wrapped
+payloads and manifests, OCR-damaged shard headers, indexes and checksum
+fields, zero-width characters, a one-character-damaged manifest in both
+copies, and a combined disaster of lost pages, lookalike damage, hyphen
+wraps, and lowercase retyping.
 
 ## Decisions worth naming
 
 - One file, no dependencies. A recovery tool you might run in ten years
   should not need a package index to still exist.
 - Base32 with grouped characters and a checksum per shard, because the
-  realistic damage model is a human retyping a faded page. The parser
-  forgives the confusions humans make and lets the checksum be the judge.
+  realistic damage model is a human retyping a faded page. Denser
+  encodings were measured and rejected: for a 250-byte shard, base32
+  prints 400 characters, base64 336, base85 313, base45 about 375. The
+  saving is real, but base64 is case-sensitive and base85 is punctuation,
+  so both break the retyping and lookalike-repair path that actually
+  saves a faded sheet, and changing the alphabet would orphan every
+  sheet already printed. The parser forgives the confusions humans make
+  and lets the checksum be the judge.
 - The manifest is printed twice. A backup whose index page is a single
   point of failure is not a backup.
 - The decoder is forgiving about everything except the math. Extra lines,
