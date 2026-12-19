@@ -409,5 +409,83 @@ class RoundThreeTests(unittest.TestCase):
         self.assertIn("shard map", page.lower())
 
 
+class RoundFourDegradationTests(unittest.TestCase):
+    """Print/scan/retype degradation simulated end to end."""
+
+    def damaged_sheet(self):
+        data = (b"The spare key is under the blue pot. " * 60) + bytes(range(256)) * 4
+        text, manifest, _ = sheet_for(data)
+        return data, text, manifest
+
+    def test_hyphen_wrapped_payload_and_manifest_recover(self):
+        data, text, _ = self.damaged_sheet()
+        out = []
+        for ln in text.splitlines():
+            if (ln.startswith(("SHARD", "MANIFEST"))) and len(ln) > 90:
+                out += [ln[:90] + "-", ln[90:]]
+            else:
+                out.append(ln)
+        plain, _ = pv.decode_sheet("\n".join(out))
+        self.assertEqual(plain, data)
+
+    def test_header_ocr_damage_recovers(self):
+        data, text, _ = self.damaged_sheet()
+        hurt = text.replace("SHARD", "5HARD").replace("DATA", "OATA").replace("PARITY", "PAR1TY")
+        plain, report = pv.decode_sheet(hurt)
+        self.assertEqual(plain, data)
+        self.assertEqual(report["missing"], [])
+
+    def test_index_and_crc_ocr_damage_recovers(self):
+        data, text, _ = self.damaged_sheet()
+        out = []
+        for ln in text.splitlines():
+            if ln.startswith("SHARD"):
+                parts = ln.split(" ")
+                parts[1] = parts[1].replace("1", "I").replace("0", "O")
+                parts[3] = parts[3].replace("5", "s").replace("1", "l")
+                ln = " ".join(parts)
+            out.append(ln)
+        plain, report = pv.decode_sheet("\n".join(out))
+        self.assertEqual(plain, data)
+        self.assertEqual(report["missing"], [])
+
+    def test_zero_width_characters_are_ignored(self):
+        data, text, _ = self.damaged_sheet()
+        plain, _ = pv.decode_sheet(text.replace("SHARD", "SH\u200bARD").replace("MANIFEST", "MANI\ufeffFEST"))
+        self.assertEqual(plain, data)
+
+    def test_manifest_one_char_damage_in_both_copies_is_repaired(self):
+        data, text, _ = self.damaged_sheet()
+        out = []
+        for ln in text.splitlines():
+            if ln.startswith("MANIFEST"):
+                pos = next(j for j in range(9, len(ln)) if ln[j] in "SZG")
+                ln = ln[:pos] + {"S": "5", "Z": "2", "G": "6"}[ln[pos]] + ln[pos + 1:]
+            out.append(ln)
+        plain, _ = pv.decode_sheet("\n".join(out))
+        self.assertEqual(plain, data)
+
+    def test_combined_print_disaster_recovers(self):
+        data, text, manifest = self.damaged_sheet()
+        lines = text.splitlines()
+        shard_at = [i for i, ln in enumerate(lines) if ln.startswith("SHARD")]
+        keep = [ln for i, ln in enumerate(lines) if i not in set(shard_at[:manifest["m"] - 1])]
+        out = []
+        for ln in keep:
+            if ln.startswith("SHARD"):
+                parts = ln.split(" ", 4)
+                for a, b in (("S", "5"), ("Z", "2"), ("G", "6")):
+                    if a in parts[4]:
+                        parts[4] = parts[4].replace(a, b, 1)
+                        break
+                ln = " ".join(parts)
+                if len(ln) > 90:
+                    out += [ln[:90] + "-", ln[90:]]
+                    continue
+            out.append(ln)
+        plain, _ = pv.decode_sheet("\n".join(out).lower())
+        self.assertEqual(plain, data)
+
+
 if __name__ == "__main__":
     unittest.main()
