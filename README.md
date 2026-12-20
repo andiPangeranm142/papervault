@@ -20,9 +20,17 @@ You need Python 3. Nothing to install.
 python3 papervault.py demo
 ```
 
-The demo encodes a sample note, simulates two lost shards and one mistyped
-shard, recovers the note, and prints the matching SHA-256. A short
-video walkthrough is in [demo.mp4](demo.mp4).
+The demo encodes a sample note, then applies maximum damage: every spare
+shard is lost and one more shard is mistyped. It recovers the note, prints
+the shard grid and the matching SHA-256, and then shows that one further
+lost shard fails cleanly and writes nothing. That is the whole promise and
+its limit, in one command. A short video walkthrough is in
+[demo.mp4](demo.mp4).
+
+PaperVault is for the small files whose loss actually hurts: recovery
+codes, a seed phrase backup, license keys, a letter, a will, the one
+configuration file nobody can reconstruct from memory. Print it once, file
+it in two places, and a torn or faded page stops being a disaster.
 
 Encode a real file (up to 256 KiB):
 
@@ -32,10 +40,12 @@ python3 papervault.py encode will.txt
 
 That writes `will.txt.papervault.html`, a printable sheet with one numbered
 card per shard, and `will.txt.papervault.txt`, the same shards as plain text.
-Print the HTML sheet. Parity shards are printed in red, every card carries
-the set fingerprint (the first eight characters of the file SHA-256) so
-pages from two different printouts are easy to tell apart, and a shard map
-at the top shows the whole set at a glance. Encode refuses to overwrite
+Print the HTML sheet. Two shards print per page and every page is headed
+with the file name, the set fingerprint (the first eight characters of the
+file SHA-256), and its page number, so losing one physical page costs at
+most two shards and pages from two different printouts are easy to tell
+apart. Parity shards are printed in red, and a shard map at the top shows
+the whole set at a glance. Encode refuses to overwrite
 sheet files that already exist, so a second run can never clobber the only
 copy of a sheet.
 
@@ -45,6 +55,16 @@ Recover from a sheet, a text file of shard lines, or standard input:
 python3 papervault.py decode will.txt.papervault.html
 python3 papervault.py decode rescued-lines.txt -o will.txt
 cat rescued-lines.txt | python3 papervault.py decode -
+```
+
+It also composes with pipes in both directions. `encode -` reads the file
+from standard input, and `decode sheet.txt -o -` writes the recovered file
+to standard output with the recovery report on standard error, so the proof
+never contaminates the data:
+
+```bash
+cat recovery-codes.txt | python3 papervault.py encode -
+python3 papervault.py decode stdin.bin.papervault.txt -o - > recovery-codes.txt
 ```
 
 Decode ignores foreign lines and duplicate shards, rejects any shard whose
@@ -66,7 +86,8 @@ python3 papervault.py check rescued-lines.txt
 
 ```text
 will.txt (960 bytes) - 6 shards
-shard map [####..] readable 4  MISSING: [4, 5]  CORRUPT: []  REPAIRED: [0]  DUPLICATES: []
+shard grid [RDDD..]  D data  P parity  . missing  X corrupt  R repaired
+readable 4  MISSING: [4, 5]  CORRUPT: []  REPAIRED: [0]  DUPLICATES: []
 RECOVERABLE: any 4 shards rebuild it; run decode when ready.
 ```
 
@@ -98,8 +119,9 @@ python3 papervault.py decode --guided
 ```
 
 Paste the manifest, then shard lines one by one. After each line the
-shard map shows which pages are still missing, and PaperVault stops as
-soon as enough shards are readable and writes the recovered file.
+shard grid fills in, D for data, P for parity, a dot for still missing,
+and PaperVault stops as soon as enough shards are readable and writes the
+recovered file.
 
 Optional passphrase:
 
@@ -163,7 +185,7 @@ python3 -m unittest -v
 python3 sprint_count.py
 ```
 
-42 tests cover the parts that must not break: every k-subset of shards
+49 tests cover the parts that must not break: every k-subset of shards
 recovering the file, corrupt, duplicate, and foreign shard handling, HTML
 sheets decoding, empty and 256 KiB files, the size cap, passphrase round
 trips and wrong passphrases, CLI bad input never producing a traceback, a
@@ -181,7 +203,12 @@ fields, zero-width characters, a one-character-damaged manifest in both
 copies, a combined disaster of lost pages, lookalike damage, hyphen
 wraps, and lowercase retyping, one-character repair on a 100 KiB file
 with no spares left, a foreign manifest page mixed in front of the right
-sheet, and guided recovery rejecting a stray operand.
+sheet, guided recovery rejecting a stray operand, the visual shard grid,
+the maximum-damage demo, encoding from standard input and decoding to
+standard output, paginated print sheets, seeded chaos destruction across
+60 random files losing exactly their parity budget every time, every loss
+pattern up to the parity count recovering, and 80 rounds of garbage input
+never producing a traceback.
 
 ## Decisions worth naming
 
